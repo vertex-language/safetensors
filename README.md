@@ -1,32 +1,28 @@
 # safetensors
 
-Safe, zero-copy `.safetensors` reader, writer, and sharded checkpoint loader for Vertex.
-
-Implements the `.safetensors` file format specification with strict header and offset validation, zero-copy buffer and memory-mapped reading, streaming file I/O, and multi-shard `model.safetensors.index.json` support — with zero GPU or tensor-runtime dependencies.
+Safe, zero-copy `.safetensors` reader, writer, and sharded checkpoint loader for [Vertex](https://github.com/vertex-language/vertex), with strict header and offset validation and zero GPU runtime dependencies.
 
 ## Installation
+
+Install [Vertex](https://github.com/vertex-language/vertex) if you haven't yet:
+
+```bash
+# Linux and macOS
+curl -fsSL https://vertex-language.github.io/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://vertex-language.github.io/install.ps1 | iex
+```
+
+Then add `safetensors` to your module:
 
 ```bash
 vertex add safetensors
 ```
 
-Or add `safetensors` to your `vs.mod`:
-
-```pkl
-deps {
-    safetensors = "*"
-}
-```
-
-### Features
-
-- `mmap` *(default)* — enables zero-copy memory-mapped `MmapFile` and unified `Checkpoint` loading via `std/fs.Mmap`. Disable with `--no-default-features` for buffer-only and `LazyFile` streaming builds.
-
-## Examples
-
-### Zero-Copy Buffer Deserialization
-
-Parse any in-memory `&[uint8]` slice with full header, dtype, shape, and offset validation:
+## Usage
 
 ```vertex
 import "safetensors"
@@ -49,9 +45,21 @@ func inspectBuffer(bytes: &[uint8]) -> safetensors.Result<()> {
 }
 ```
 
+Or add `safetensors` manually in `vs.mod`:
+
+```pkl
+deps {
+    safetensors = "*"
+}
+```
+
+### Features
+
+- `mmap` *(default)* — enables zero-copy memory-mapped `MmapFile` and unified `Checkpoint` loading via `std/fs.Mmap`. Disable with `--no-default-features` for buffer-only and `LazyFile` streaming builds.
+
 ### Opening Single or Sharded Checkpoints
 
-`Checkpoint.openBlocking` transparently opens a single `.safetensors` file, a `model.safetensors.index.json`, or a directory containing either:
+`Checkpoint.openBlocking` opens a single `.safetensors` file, a `model.safetensors.index.json`, or a directory containing either:
 
 ```vertex
 import "safetensors"
@@ -102,10 +110,16 @@ func saveCheckpoint(weights: &[uint8], bias: &[uint8]) -> safetensors.Result<()>
 }
 ```
 
-## Runnable Example
+## Examples
 
 ```bash
 vertex run ./examples/inspect -- path/to/model.safetensors
+```
+
+## Testing
+
+```bash
+vertex test
 ```
 
 ## License
