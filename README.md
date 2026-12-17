@@ -6,16 +6,16 @@ Implements the `.safetensors` file format specification with strict header and o
 
 ## Installation
 
-Add `safetensors` to your `vs.mod`:
-
-```text
-require safetensors git https://github.com/vertex-language/safetensors
+```bash
+vertex add safetensors
 ```
 
-Or with the CLI:
+Or add `safetensors` to your `vs.mod`:
 
-```bash
-vertex add safetensors --git https://github.com/vertex-language/safetensors
+```pkl
+deps {
+    safetensors = "*"
+}
 ```
 
 ### Features
