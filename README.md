@@ -28,7 +28,7 @@ vertex add safetensors
 import "safetensors"
 import { SafeTensors } from "safetensors"
 
-func inspectBuffer(bytes: &[uint8]) -> safetensors.Result<()> {
+func inspectBuffer(bytes: &[uint8]) raises safetensors.Error {
     let st = SafeTensors.deserialize(bytes)?
 
     if let Some(meta) = st.metadata() {
@@ -41,7 +41,6 @@ func inspectBuffer(bytes: &[uint8]) -> safetensors.Result<()> {
         let view = st.tensor(name)?
         println("{name}: {} {:?} ({} bytes)", view.dtype().asStr(), view.shape(), view.nbytes())
     }
-    Ok(())
 }
 ```
 
@@ -65,13 +64,12 @@ deps {
 import "safetensors"
 import { Checkpoint } from "safetensors"
 
-func inspectCheckpoint(path: &string) -> safetensors.Result<()> {
+func inspectCheckpoint(path: &string) raises safetensors.Error {
     let ckpt = Checkpoint.openBlocking(path)?
     println("loaded {} tensors across {} shard(s)", ckpt.len(), ckpt.shardCount())
 
     let emb = ckpt.tensor("model.embed_tokens.weight")?
     println("embed_tokens: {} {:?} ({} bytes)", emb.dtype().asStr(), emb.shape(), emb.nbytes())
-    Ok(())
 }
 ```
 
@@ -84,7 +82,7 @@ import { HashMap } from "collections"
 import "safetensors"
 import { DType, TensorView, ShardOptions } from "safetensors"
 
-func saveCheckpoint(weights: &[uint8], bias: &[uint8]) -> safetensors.Result<()> {
+func saveCheckpoint(weights: &[uint8], bias: &[uint8]) raises safetensors.Error {
     let w = TensorView.new(DType.BF16, &[4096, 4096], weights)?
     let b = TensorView.new(DType.F32, &[4096], bias)?
 
@@ -106,7 +104,6 @@ func saveCheckpoint(weights: &[uint8], bias: &[uint8]) -> safetensors.Result<()>
         Some(&meta),
         &opts,
     )?
-    Ok(())
 }
 ```
 

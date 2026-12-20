@@ -52,28 +52,28 @@ implement DType {
     }
 
     /// Parses a canonical Safetensors dtype string (case-sensitive per spec).
-    public func fromStr(s: &string) -> Result<DType> {
+    public func fromStr(s: &string) raises Error -> DType {
         match s {
-            "BOOL" => Ok(DType.Bool)
-            "U8" => Ok(DType.U8)
-            "I8" => Ok(DType.I8)
-            "F8_E5M2" => Ok(DType.F8E5M2)
-            "F8_E4M3" => Ok(DType.F8E4M3)
-            "F4" => Ok(DType.F4)
-            "F6_E2M3" => Ok(DType.F6E2M3)
-            "F6_E3M2" => Ok(DType.F6E3M2)
-            "I16" => Ok(DType.I16)
-            "U16" => Ok(DType.U16)
-            "F16" => Ok(DType.F16)
-            "BF16" => Ok(DType.BF16)
-            "I32" => Ok(DType.I32)
-            "U32" => Ok(DType.U32)
-            "F32" => Ok(DType.F32)
-            "I64" => Ok(DType.I64)
-            "U64" => Ok(DType.U64)
-            "F64" => Ok(DType.F64)
-            "C64" => Ok(DType.C64)
-            _ => Err(Error.new(ErrorKind.InvalidDType, format("unknown safetensors dtype `{s}`")))
+            "BOOL" => DType.Bool
+            "U8" => DType.U8
+            "I8" => DType.I8
+            "F8_E5M2" => DType.F8E5M2
+            "F8_E4M3" => DType.F8E4M3
+            "F4" => DType.F4
+            "F6_E2M3" => DType.F6E2M3
+            "F6_E3M2" => DType.F6E3M2
+            "I16" => DType.I16
+            "U16" => DType.U16
+            "F16" => DType.F16
+            "BF16" => DType.BF16
+            "I32" => DType.I32
+            "U32" => DType.U32
+            "F32" => DType.F32
+            "I64" => DType.I64
+            "U64" => DType.U64
+            "F64" => DType.F64
+            "C64" => DType.C64
+            _ => raise Error.new(ErrorKind.InvalidDType, format("unknown safetensors dtype `{s}`"))
         }
     }
 
@@ -101,42 +101,42 @@ implement DType {
     }
 
     /// Computes total element count for `shape` using checked arithmetic.
-    public func checkedNelems(shape: &[uint]) -> Result<uint> {
+    public func checkedNelems(shape: &[uint]) raises Error -> uint {
         var total: uint = 1
         var i: uint = 0
         while i < shape.len() {
             match total.checkedMul(shape[i]) {
                 Some(n) => { total = n }
-                None => return Err(Error.new(ErrorKind.ShapeOverflow, String.from("tensor shape element count overflow")))
+                None => raise Error.new(ErrorKind.ShapeOverflow, String.from("tensor shape element count overflow"))
             }
             i += 1
         }
-        Ok(total)
+        total
     }
 
     /// Computes the exact payload byte length for a tensor of this `DType` and
     /// `shape`, rejecting arithmetic overflow or non-byte-aligned sub-byte shapes.
-    public func checkedByteLen(&self, shape: &[uint]) -> Result<uint> {
+    public func checkedByteLen(&self, shape: &[uint]) raises Error -> uint {
         let nelems = DType.checkedNelems(shape)?
         let bits = self.bitSize()
         if bits % 8 == 0 {
             let bpe = bits / 8
             match nelems.checkedMul(bpe) {
-                Some(n) => Ok(n)
-                None => Err(Error.new(ErrorKind.ShapeOverflow, String.from("tensor byte length overflow")))
+                Some(n) => n
+                None => raise Error.new(ErrorKind.ShapeOverflow, String.from("tensor byte length overflow"))
             }
         } else {
             match nelems.checkedMul(bits) {
                 Some(totalBits) => {
                     if totalBits % 8 != 0 {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.TensorInvalidInfo,
                             format("sub-byte dtype {} with {} elements is not byte-aligned ({} bits)", self.asStr(), nelems, totalBits),
-                        ))
+                        )
                     }
-                    Ok(totalBits / 8)
+                    totalBits / 8
                 }
-                None => Err(Error.new(ErrorKind.ShapeOverflow, String.from("tensor bit length overflow")))
+                None => raise Error.new(ErrorKind.ShapeOverflow, String.from("tensor bit length overflow"))
             }
         }
     }

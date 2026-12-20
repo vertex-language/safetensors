@@ -9,32 +9,26 @@ import { BlockingReader } from "io"
 /// tensor payloads, returning `(headerLen, Metadata)`.
 ///
 /// The raw tensor data buffer begins at byte offset `8 + headerLen`.
-public func readMetadata(bytes: &[uint8]) -> Result<(uint, Metadata)> {
+public func readMetadata(bytes: &[uint8]) raises Error -> (uint, Metadata) {
     let totalLen = bytes.len() as uint64
     let headerLen = parseHeaderLen(bytes, totalLen)?
     let dataStart = 8 + headerLen
     let dataLen = totalLen - (dataStart as uint64)
     let meta = parseAndValidateHeader(&bytes[8..dataStart], dataLen)?
-    Ok((headerLen, meta))
+    (headerLen, meta)
 }
 
 /// Reads and validates only the header of a `.safetensors` file on disk
 /// without loading or mapping tensor payloads.
-public func readFileMetadataBlocking(path: &string) -> Result<Metadata> {
-    var file = match File.openBlocking(path) {
-        Ok(f) => f
-        Err(e) => return Err(Error.fromIo(e))
-    }
-    let fileMeta = match file.metadataBlocking() {
-        Ok(m) => m
-        Err(e) => return Err(Error.fromIo(e))
-    }
+public func readFileMetadataBlocking(path: &string) raises Error -> Metadata {
+    var file = File.openBlocking(path)?
+    let fileMeta = file.metadataBlocking()?
     let totalLen = fileMeta.len()
     if totalLen < 8 {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.HeaderTooSmall,
             format("safetensors file `{path}` is too small ({totalLen} bytes; minimum is 8)"),
-        ))
+        )
     }
     var prefix: [uint8; 8] = [0; 8]
     readExactBlocking(&mut file, &mut prefix[..])?
@@ -42,24 +36,21 @@ public func readFileMetadataBlocking(path: &string) -> Result<Metadata> {
     var headerBytes = vec[0 as uint8; headerLen]
     readExactBlocking(&mut file, headerBytes.asMutSlice())?
     let dataLen = totalLen - 8 - (headerLen as uint64)
-    parseAndValidateHeader(headerBytes.asSlice(), dataLen)
+    parseAndValidateHeader(headerBytes.asSlice(), dataLen)?
 }
 
-internal func readExactBlocking<R: BlockingReader>(reader: &mut R, dst: &mut [uint8]) -> Result<()> {
+internal func readExactBlocking<R: BlockingReader>(reader: &mut R, dst: &mut [uint8]) raises Error {
     var offset: uint = 0
     while offset < dst.len() {
-        match reader.readBlocking(&mut dst[offset..]) {
-            Ok(0) => {
-                return Err(Error.new(
-                    ErrorKind.HeaderTooSmall,
-                    format("unexpected EOF after reading {offset} of {} bytes", dst.len()),
-                ))
-            }
-            Ok(n) => { offset += n }
-            Err(e) => return Err(Error.fromIo(e))
+        let n = reader.readBlocking(&mut dst[offset..])?
+        if n == 0 {
+            raise Error.new(
+                ErrorKind.HeaderTooSmall,
+                format("unexpected EOF after reading {offset} of {} bytes", dst.len()),
+            )
         }
+        offset += n
     }
-    Ok(())
 }
 
 /// Zero-copy reader over a borrowed `.safetensors` byte slice `&a [uint8]`.
@@ -71,13 +62,13 @@ public struct SafeTensors<a> {
 
 implement<a> SafeTensors<a> {
     /// Parses and validates a `.safetensors` byte buffer with zero tensor copying.
-    public func deserialize(bytes: &a [uint8]) -> Result<SafeTensors<a>> {
+    public func deserialize(bytes: &a [uint8]) raises Error -> SafeTensors<a> {
         let (headerLen, metadata) = readMetadata(bytes)?
         let dataStart = 8 + headerLen
-        Ok(SafeTensors {
+        SafeTensors {
             metadata,
             data: &bytes[dataStart..],
-        })
+        }
     }
 
     /// Optional `__metadata__` map from the file header.
@@ -112,13 +103,10 @@ implement<a> SafeTensors<a> {
     public func isEmpty(&self) -> bool { self.metadata.isEmpty() }
 
     /// Returns a zero-copy `TensorView<a>` for `name`.
-    public func tensor(&self, name: &string) -> Result<TensorView<a>> {
-        let info = match self.metadata.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func tensor(&self, name: &string) raises Error -> TensorView<a> {
+        let Some(info) = self.metadata.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let slice = &self.data[info.dataOffsets.0..info.dataOffsets.1]
-        Ok(TensorView.fromValidated(info.dtype, info.shape.clone(), slice))
+        TensorView.fromValidated(info.dtype, info.shape.clone(), slice)
     }
 
     /// Returns all `(name, TensorView<a>)` pairs in offset order.

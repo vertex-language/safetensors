@@ -4,9 +4,8 @@ package safetensors
 
 import { HashMap } from "collections"
 import { createDirAllBlocking, metadataBlocking, readTextBlocking, writeTextBlocking } from "fs"
-import { Formatter, Result as FmtResult } from "fmt"
+import { Formatter, Error as FmtError } from "fmt"
 import { Path } from "path"
-import { Result as StdResult } from "result"
 import { Serialize, Serializer, Deserialize, Deserializer } from "serial"
 import { Visitor, MapAccess, Error as DeError } from "serial/de"
 import { SerializeMap, SerializeStruct } from "serial/ser"
@@ -28,10 +27,11 @@ implement ShardedIndex {
     ///
     /// Rejects unsafe shard filenames containing absolute paths, `..` traversal
     /// segments, backslashes, or NUL bytes (`ErrorKind.UnsafeShardPath`).
-    public func fromStr(s: &string) -> Result<ShardedIndex> {
-        let raw: RawIndex = match json.fromStr<RawIndex>(s) {
-            Ok(v) => v
-            Err(e) => return Err(Error.new(ErrorKind.InvalidIndex, format("invalid safetensors index JSON: {e}")))
+    public func fromStr(s: &string) raises Error -> ShardedIndex {
+        let raw: RawIndex = try {
+            json.fromStr<RawIndex>(s)?
+        } except e {
+            raise Error.new(ErrorKind.InvalidIndex, format("invalid safetensors index JSON: {e}"))
         }
         var seenShards: HashMap<string, bool> = HashMap.new()
         var shardFiles: Vec<string> = Vec.new()
@@ -44,20 +44,17 @@ implement ShardedIndex {
             let _ = tensorName
         }
         sortStrings(&mut shardFiles)
-        Ok(ShardedIndex {
+        ShardedIndex {
             totalSize: raw.totalSize,
             weightMap: raw.weightMap,
             shardFiles,
-        })
+        }
     }
 
     /// Reads and validates an index file from disk.
-    public func fromFileBlocking(path: &string) -> Result<ShardedIndex> {
-        let text = match readTextBlocking(path) {
-            Ok(t) => t
-            Err(e) => return Err(Error.fromIo(e))
-        }
-        ShardedIndex.fromStr(text.asStr())
+    public func fromFileBlocking(path: &string) raises Error -> ShardedIndex {
+        let text = readTextBlocking(path)?
+        ShardedIndex.fromStr(text.asStr())?
     }
 
     /// Optional `metadata.total_size` reported by the index.
@@ -88,32 +85,31 @@ implement ShardedIndex {
 
 /// Validates that `name` is a safe relative filename inside the checkpoint
 /// directory (rejects empty names, absolute paths, `..`, backslashes, and NUL).
-internal func validateShardFilename(name: &string) -> Result<()> {
+internal func validateShardFilename(name: &string) raises Error {
     if name.isEmpty() {
-        return Err(Error.new(ErrorKind.UnsafeShardPath, String.from("empty shard filename in weight_map")))
+        raise Error.new(ErrorKind.UnsafeShardPath, String.from("empty shard filename in weight_map"))
     }
     let bytes = name.asBytes()
     if bytes[0] == b'/' || bytes[0] == b'\\' {
-        return Err(Error.new(ErrorKind.UnsafeShardPath, format("absolute shard path `{name}` is not allowed")))
+        raise Error.new(ErrorKind.UnsafeShardPath, format("absolute shard path `{name}` is not allowed"))
     }
     // Reject Windows drive-letter prefixes like `C:...` and any backslash or NUL.
     if bytes.len() >= 2 && bytes[1] == b':' {
-        return Err(Error.new(ErrorKind.UnsafeShardPath, format("drive-prefixed shard path `{name}` is not allowed")))
+        raise Error.new(ErrorKind.UnsafeShardPath, format("drive-prefixed shard path `{name}` is not allowed"))
     }
     var i: uint = 0
     while i < bytes.len() {
         if bytes[i] == 0 || bytes[i] == b'\\' {
-            return Err(Error.new(ErrorKind.UnsafeShardPath, format("unsafe character in shard path `{name}`")))
+            raise Error.new(ErrorKind.UnsafeShardPath, format("unsafe character in shard path `{name}`"))
         }
         i += 1
     }
     // Reject any `..` path segment.
     for seg in name.split('/') {
         if seg == ".." || seg == "." || seg.isEmpty() {
-            return Err(Error.new(ErrorKind.UnsafeShardPath, format("unsafe path segment in shard filename `{name}`")))
+            raise Error.new(ErrorKind.UnsafeShardPath, format("unsafe path segment in shard filename `{name}`"))
         }
     }
-    Ok(())
 }
 
 // --- RawIndex JSON deserialization ---
@@ -126,8 +122,8 @@ struct RawIndexMetaVisitor
 
 implement<de> Visitor<de> for RawIndexMetaVisitor {
     type Value = RawIndexMeta
-    func expecting(&self, f: &mut Formatter) -> FmtResult { f.writeStr("an index metadata object") }
-    func visitMap<A: MapAccess<de>>(self, var map: A) -> StdResult<RawIndexMeta, A.Error> {
+    func expecting(&self, f: &mut Formatter) raises FmtError { f.writeStr("an index metadata object")? }
+    func visitMap<A: MapAccess<de>>(self, var map: A) raises A.Error -> RawIndexMeta {
         var totalSize: Option<uint64> = None
         while let Some(k) = map.nextKey<string>()? {
             if k.asStr() == "total_size" {
@@ -143,13 +139,13 @@ implement<de> Visitor<de> for RawIndexMetaVisitor {
                 let _: json.Value = map.nextValue<json.Value>()?
             }
         }
-        Ok(RawIndexMeta { totalSize })
+        RawIndexMeta { totalSize }
     }
 }
 
 implement<de> Deserialize<de> for RawIndexMeta {
-    func deserialize<D: Deserializer<de>>(deserializer: D) -> StdResult<RawIndexMeta, D.Error> {
-        deserializer.deserializeMap(RawIndexMetaVisitor)
+    func deserialize<D: Deserializer<de>>(deserializer: D) raises D.Error -> RawIndexMeta {
+        deserializer.deserializeMap(RawIndexMetaVisitor)?
     }
 }
 
@@ -162,8 +158,8 @@ struct RawIndexVisitor
 
 implement<de> Visitor<de> for RawIndexVisitor {
     type Value = RawIndex
-    func expecting(&self, f: &mut Formatter) -> FmtResult { f.writeStr("a safetensors sharded index object") }
-    func visitMap<A: MapAccess<de>>(self, var map: A) -> StdResult<RawIndex, A.Error> {
+    func expecting(&self, f: &mut Formatter) raises FmtError { f.writeStr("a safetensors sharded index object")? }
+    func visitMap<A: MapAccess<de>>(self, var map: A) raises A.Error -> RawIndex {
         var totalSize: Option<uint64> = None
         var weightMap: Option<HashMap<string, string>> = None
         while let Some(k) = map.nextKey<string>()? {
@@ -181,17 +177,14 @@ implement<de> Visitor<de> for RawIndexVisitor {
                 }
             }
         }
-        let wm = match weightMap {
-            Some(m) => m
-            None => return Err(DeError.missingField("weight_map"))
-        }
-        Ok(RawIndex { totalSize, weightMap: wm })
+        let Some(wm) = weightMap else { raise DeError.missingField("weight_map") }
+        RawIndex { totalSize, weightMap: wm }
     }
 }
 
 implement<de> Deserialize<de> for RawIndex {
-    func deserialize<D: Deserializer<de>>(deserializer: D) -> StdResult<RawIndex, D.Error> {
-        deserializer.deserializeMap(RawIndexVisitor)
+    func deserialize<D: Deserializer<de>>(deserializer: D) raises D.Error -> RawIndex {
+        deserializer.deserializeMap(RawIndexVisitor)?
     }
 }
 
@@ -213,34 +206,31 @@ implement Checkpoint {
     /// - a single `.safetensors` file,
     /// - a `*.safetensors.index.json` file, or
     /// - a directory containing `model.safetensors.index.json` or `model.safetensors`.
-    public func openBlocking(path: &string) -> Result<Checkpoint> {
-        let meta = match metadataBlocking(path) {
-            Ok(m) => m
-            Err(e) => return Err(Error.fromIo(e))
-        }
+    public func openBlocking(path: &string) raises Error -> Checkpoint {
+        let meta = metadataBlocking(path)?
         if meta.isDir() {
             let dir = Path.from(path)
             let indexPath = dir.join("model.safetensors.index.json")
             if metadataBlocking(indexPath.asStr()).isOk() {
-                return Checkpoint.openIndexBlocking(indexPath.asStr())
+                return Checkpoint.openIndexBlocking(indexPath.asStr())?
             }
             let singlePath = dir.join("model.safetensors")
             if metadataBlocking(singlePath.asStr()).isOk() {
-                return Checkpoint.openShardsBlocking(&[singlePath.intoString()])
+                return Checkpoint.openShardsBlocking(&[singlePath.intoString()])?
             }
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidIndex,
                 format("directory `{path}` contains neither `model.safetensors.index.json` nor `model.safetensors`"),
-            ))
+            )
         }
         if path.endsWith(".json") {
-            return Checkpoint.openIndexBlocking(path)
+            return Checkpoint.openIndexBlocking(path)?
         }
-        Checkpoint.openShardsBlocking(&[String.from(path)])
+        Checkpoint.openShardsBlocking(&[String.from(path)])?
     }
 
     /// Opens a sharded checkpoint described by an index file (`*.index.json`).
-    public func openIndexBlocking(indexPath: &string) -> Result<Checkpoint> {
+    public func openIndexBlocking(indexPath: &string) raises Error -> Checkpoint {
         let index = ShardedIndex.fromFileBlocking(indexPath)?
         let idxPath = Path.from(indexPath)
         let parent = match idxPath.parent() {
@@ -258,19 +248,19 @@ implement Checkpoint {
         // Verify every tensor named in the index exists in its declared shard.
         for (tensorName, relFile) in index.weightMap().iter() {
             if !ckpt.contains(tensorName.asStr()) {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.TensorNotFound,
                     format("index references tensor `{tensorName}` in `{relFile}`, which was not found"),
-                ))
+                )
             }
         }
-        Ok(ckpt)
+        ckpt
     }
 
     /// Opens an explicit list of `.safetensors` shard files as one `Checkpoint`.
-    public func openShardsBlocking(paths: &[string]) -> Result<Checkpoint> {
+    public func openShardsBlocking(paths: &[string]) raises Error -> Checkpoint {
         if paths.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidIndex, String.from("cannot open Checkpoint with zero shards")))
+            raise Error.new(ErrorKind.InvalidIndex, String.from("cannot open Checkpoint with zero shards"))
         }
         var shards: Vec<MmapFile> = Vec.withCapacity(paths.len())
         var tensorToShard: HashMap<string, uint> = HashMap.new()
@@ -284,10 +274,10 @@ implement Checkpoint {
             while j < names.len() {
                 let name = String.from(names[j])
                 if tensorToShard.containsKey(&name) {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.DuplicateTensorName,
                         format("tensor `{name}` appears in multiple shards"),
-                    ))
+                    )
                 }
                 tensorToShard.insert(name.clone(), sIdx)
                 orderedNames.push(name)
@@ -297,7 +287,7 @@ implement Checkpoint {
             sIdx += 1
         }
 
-        Ok(Checkpoint { shards, tensorToShard, orderedNames })
+        Checkpoint { shards, tensorToShard, orderedNames }
     }
 
     /// Number of mapped shard files backing this checkpoint.
@@ -332,12 +322,12 @@ implement Checkpoint {
     }
 
     /// Borrows a zero-copy `TensorView` from the shard owning `name`.
-    public func tensor<a>(&a self, name: &string) -> Result<TensorView<a>> {
+    public func tensor<a>(&a self, name: &string) raises Error -> TensorView<a> {
         let sIdx = match self.tensorToShard.get(name) {
             Some(idx) => *idx
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found in checkpoint")))
+            None => raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found in checkpoint"))
         }
-        self.shards[sIdx].tensor(name)
+        self.shards[sIdx].tensor(name)?
     }
 }
 
@@ -379,10 +369,10 @@ struct SerIndexMeta {
 }
 
 implement Serialize for SerIndexMeta {
-    func serialize<S: Serializer>(&self, serializer: S) -> StdResult<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var st = serializer.serializeStruct("IndexMetadata", 1)?
         st.serializeField("total_size", &self.totalSize)?
-        st.end()
+        st.end()?
     }
 }
 
@@ -392,13 +382,13 @@ struct SerShardedIndex<a> {
 }
 
 implement<a> Serialize for SerShardedIndex<a> {
-    func serialize<S: Serializer>(&self, serializer: S) -> StdResult<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var st = serializer.serializeStruct("ShardedIndex", 2)?
         let meta = SerIndexMeta { totalSize: self.totalSize }
         st.serializeField("metadata", &meta)?
         let wm = SerStringPairs { pairs: self.weightMap }
         st.serializeField("weight_map", &wm)?
-        st.end()
+        st.end()?
     }
 }
 
@@ -409,10 +399,8 @@ public func serializeShardedToDirBlocking<V: View>(
     tensors: &[(&string, &V)],
     metadata: Option<&HashMap<string, string>>,
     opts: &ShardOptions,
-) -> Result<ShardedIndex> {
-    if let Err(e) = createDirAllBlocking(dir) {
-        return Err(Error.fromIo(e))
-    }
+) raises Error -> ShardedIndex {
+    createDirAllBlocking(dir)?
 
     // Validate uniqueness and byte sizes up front.
     var seen: HashMap<string, bool> = HashMap.withCapacity(tensors.len())
@@ -421,16 +409,16 @@ public func serializeShardedToDirBlocking<V: View>(
     while i < tensors.len() {
         let name = String.from(tensors[i].0)
         if seen.containsKey(&name) {
-            return Err(Error.new(ErrorKind.DuplicateTensorName, format("duplicate tensor name `{name}`")))
+            raise Error.new(ErrorKind.DuplicateTensorName, format("duplicate tensor name `{name}`"))
         }
         seen.insert(name, true)
         let v = tensors[i].1
         let expected = v.dtype().checkedByteLen(v.shape())?
         if v.dataLen() != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format("tensor `{}` length {} != expected {expected}", tensors[i].0, v.dataLen()),
-            ))
+            )
         }
         totalSize += expected as uint64
         i += 1
@@ -483,21 +471,20 @@ public func serializeShardedToDirBlocking<V: View>(
 
     sortStringPairs(&mut weightMapPairs)
     let serIdx = SerShardedIndex { totalSize, weightMap: weightMapPairs.asSlice() }
-    let indexJson = match json.toStringPretty(&serIdx) {
-        Ok(s) => s
-        Err(e) => return Err(Error.new(ErrorKind.InvalidIndex, format("failed to encode sharded index JSON: {e}")))
+    let indexJson = try {
+        json.toStringPretty(&serIdx)?
+    } except e {
+        raise Error.new(ErrorKind.InvalidIndex, format("failed to encode sharded index JSON: {e}"))
     }
     let indexFilename = format("{}.safetensors.index.json", opts.prefix.asStr())
     let indexPath = dirPath.join(indexFilename.asStr())
-    if let Err(e) = writeTextBlocking(indexPath.asStr(), indexJson.asStr()) {
-        return Err(Error.fromIo(e))
-    }
+    writeTextBlocking(indexPath.asStr(), indexJson.asStr())?
 
-    Ok(ShardedIndex {
+    ShardedIndex {
         totalSize: Some(totalSize),
         weightMap,
         shardFiles,
-    })
+    }
 }
 
 func formatShardFilename(prefix: &string, index1: uint, total: uint) -> string {

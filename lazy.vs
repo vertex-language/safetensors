@@ -19,21 +19,15 @@ public struct LazyFile {
 implement LazyFile {
     /// Opens `path`, reads and validates only the JSON header against the file
     /// length, and keeps the file handle ready for on-demand tensor reads.
-    public func openBlocking(path: &string) -> Result<LazyFile> {
-        var file = match File.openBlocking(path) {
-            Ok(f) => f
-            Err(e) => return Err(Error.fromIo(e))
-        }
-        let fileMeta = match file.metadataBlocking() {
-            Ok(m) => m
-            Err(e) => return Err(Error.fromIo(e))
-        }
+    public func openBlocking(path: &string) raises Error -> LazyFile {
+        var file = File.openBlocking(path)?
+        let fileMeta = file.metadataBlocking()?
         let totalLen = fileMeta.len()
         if totalLen < 8 {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.HeaderTooSmall,
                 format("safetensors file `{path}` is too small ({totalLen} bytes; minimum is 8)"),
-            ))
+            )
         }
         var prefix: [uint8; 8] = [0; 8]
         readExactBlocking(&mut file, &mut prefix[..])?
@@ -43,7 +37,7 @@ implement LazyFile {
         let dataStart = 8 + (headerLen as uint64)
         let dataLen = totalLen - dataStart
         let metadata = parseAndValidateHeader(headerBytes.asSlice(), dataLen)?
-        Ok(LazyFile { file, metadata, dataStart })
+        LazyFile { file, metadata, dataStart }
     }
 
     public func metadata(&self) -> Option<&HashMap<string, string>> {
@@ -73,37 +67,31 @@ implement LazyFile {
     /// Streams raw bytes for `name` directly into `dst`.
     ///
     /// `dst.len()` must equal `info.nbytes()`.
-    public func readTensorIntoBlocking(&mut self, name: &string, dst: &mut [uint8]) -> Result<()> {
-        let info = match self.metadata.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func readTensorIntoBlocking(&mut self, name: &string, dst: &mut [uint8]) raises Error {
+        let Some(info) = self.metadata.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let expected = info.nbytes()
         if dst.len() != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format("destination buffer has {} bytes, expected {expected} bytes for tensor `{name}`", dst.len()),
-            ))
+            )
         }
         if expected == 0 {
-            return Ok(())
+            return
         }
         let pos = self.dataStart + (info.dataOffsets.0 as uint64)
-        match self.file.seekBlocking(SeekFrom.Start(pos)) {
-            Ok(_) => {}
-            Err(e) => return Err(Error.fromIo(e))
-        }
-        readExactBlocking(&mut self.file, dst)
+        let _ = self.file.seekBlocking(SeekFrom.Start(pos))?
+        readExactBlocking(&mut self.file, dst)?
     }
 
     /// Reads a single tensor into a newly allocated `OwnedTensor`.
-    public func readTensorBlocking(&mut self, name: &string) -> Result<OwnedTensor> {
+    public func readTensorBlocking(&mut self, name: &string) raises Error -> OwnedTensor {
         let info = match self.metadata.info(name) {
             Some(i) => i.clone()
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
+            None => raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found"))
         }
         var buf = vec[0 as uint8; info.nbytes()]
         self.readTensorIntoBlocking(name, buf.asMutSlice())?
-        Ok(OwnedTensor.fromValidated(info.dtype, info.shape, buf))
+        OwnedTensor.fromValidated(info.dtype, info.shape, buf)
     }
 }

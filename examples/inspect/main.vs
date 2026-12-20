@@ -14,7 +14,7 @@ import { Checkpoint } from "safetensors"
 import { LazyFile } from "safetensors"
 
 @cfg(feature = "mmap")
-func inspectPath(path: &string) -> safetensors.Result<()> {
+func inspectPath(path: &string) raises safetensors.Error {
     let ckpt = Checkpoint.openBlocking(path)?
     var totalBytes: uint64 = 0
     var totalElems: uint64 = 0
@@ -26,11 +26,10 @@ func inspectPath(path: &string) -> safetensors.Result<()> {
         println("  {name}: {} {:?} ({} bytes)", info.dtype.asStr(), info.shape.asSlice(), info.nbytes())
     }
     println("total: {totalElems} elements, {totalBytes} bytes")
-    Ok(())
 }
 
 @cfg(not(feature = "mmap"))
-func inspectPath(path: &string) -> safetensors.Result<()> {
+func inspectPath(path: &string) raises safetensors.Error {
     let file = LazyFile.openBlocking(path)?
     var totalBytes: uint64 = 0
     var totalElems: uint64 = 0
@@ -42,7 +41,6 @@ func inspectPath(path: &string) -> safetensors.Result<()> {
         println("  {name}: {} {:?} ({} bytes)", info.dtype.asStr(), info.shape.asSlice(), info.nbytes())
     }
     println("total: {totalElems} elements, {totalBytes} bytes")
-    Ok(())
 }
 
 func main() {
@@ -52,7 +50,7 @@ func main() {
         process.exit(1)
     }
     let path = args[1].asStr()
-    if let Err(e) = inspectPath(path) {
+    try { inspectPath(path)? } except e {
         eprintln("error opening `{path}`: {e}")
         process.exit(1)
     }

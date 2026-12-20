@@ -24,17 +24,14 @@ implement MmapFile {
     ///
     /// Callers must ensure the underlying file is not modified in place while
     /// the `MmapFile` is live.
-    public func openBlocking(path: &string) -> Result<MmapFile> {
-        let mmap = match Mmap.openPathBlocking(path) {
-            Ok(m) => m
-            Err(e) => return Err(Error.fromIo(e))
-        }
+    public func openBlocking(path: &string) raises Error -> MmapFile {
+        let mmap = Mmap.openPathBlocking(path)?
         let (headerLen, metadata) = readMetadata(mmap.asBytes())?
-        Ok(MmapFile {
+        MmapFile {
             mmap,
             metadata,
             dataStart: 8 + headerLen,
-        })
+        }
     }
 
     public func metadata(&self) -> Option<&HashMap<string, string>> {
@@ -62,15 +59,12 @@ implement MmapFile {
     public func isEmpty(&self) -> bool { self.metadata.isEmpty() }
 
     /// Borrows a zero-copy `TensorView` pointing directly into the mapped pages.
-    public func tensor<a>(&a self, name: &string) -> Result<TensorView<a>> {
-        let info = match self.metadata.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func tensor<a>(&a self, name: &string) raises Error -> TensorView<a> {
+        let Some(info) = self.metadata.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let all = self.mmap.asBytes()
         let start = self.dataStart + info.dataOffsets.0
         let end = self.dataStart + info.dataOffsets.1
-        Ok(TensorView.fromValidated(info.dtype, info.shape.clone(), &all[start..end]))
+        TensorView.fromValidated(info.dtype, info.shape.clone(), &all[start..end])
     }
 
     /// Borrows all `(name, TensorView)` pairs in offset order.

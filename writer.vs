@@ -5,7 +5,6 @@ import { HashMap } from "collections"
 import { File, OpenOptions, renameBlocking, removeFileBlocking } from "fs"
 import { BlockingWriter, BufWriter } from "io"
 import "process"
-import { Result as StdResult } from "result"
 import { Serialize, Serializer } from "serial"
 import { SerializeMap, SerializeStruct } from "serial/ser"
 import "json"
@@ -19,20 +18,20 @@ import "json"
 public func serialize<V: View>(
     tensors: &[(&string, &V)],
     metadata: Option<&HashMap<string, string>>,
-) -> Result<Vec<uint8>> {
+) raises Error -> Vec<uint8> {
     var totalPayload: uint = 0
     var i: uint = 0
     while i < tensors.len() {
         let len = tensors[i].1.dataLen()
         match totalPayload.checkedAdd(len) {
             Some(v) => { totalPayload = v }
-            None => return Err(Error.new(ErrorKind.ShapeOverflow, String.from("total tensor payload size overflow")))
+            None => raise Error.new(ErrorKind.ShapeOverflow, String.from("total tensor payload size overflow"))
         }
         i += 1
     }
     var out: Vec<uint8> = Vec.withCapacity(totalPayload + 256)
     let _ = serializeToWriterBlocking(&mut out, tensors, metadata)?
-    Ok(out)
+    out
 }
 
 /// Streams a complete `.safetensors` file directly into `writer`, returning
@@ -41,14 +40,14 @@ public func serializeToWriterBlocking<V: View, W: BlockingWriter>(
     writer: &mut W,
     tensors: &[(&string, &V)],
     metadata: Option<&HashMap<string, string>>,
-) -> Result<uint64> {
+) raises Error -> uint64 {
     let plan = buildSerializePlan(tensors, metadata)?
     let headerBytes = encodePaddedHeader(&plan)?
     let headerLen = headerBytes.len() as uint64
     let prefix = headerLen.toLeBytes()
 
-    writeAllBlocking(writer, &prefix[..])?
-    writeAllBlocking(writer, headerBytes.asSlice())?
+    writer.writeAllBlocking(&prefix[..])?
+    writer.writeAllBlocking(headerBytes.asSlice())?
 
     var written: uint64 = 8 + headerLen
     var i: uint = 0
@@ -59,22 +58,22 @@ public func serializeToWriterBlocking<V: View, W: BlockingWriter>(
         let raw = v.data()
         let slice: &[uint8] = &*raw
         if slice.len() != expectedLen {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format(
                     "tensor `{}` data() returned {} bytes, expected {expectedLen} bytes",
                     tensors[idx].0,
                     slice.len(),
                 ),
-            ))
+            )
         }
         if !slice.isEmpty() {
-            writeAllBlocking(writer, slice)?
+            writer.writeAllBlocking(slice)?
             written += slice.len() as uint64
         }
         i += 1
     }
-    Ok(written)
+    written
 }
 
 /// Serializes tensors atomically to `path` via a temporary sibling file and
@@ -83,45 +82,21 @@ public func serializeToFileBlocking<V: View>(
     path: &string,
     tensors: &[(&string, &V)],
     metadata: Option<&HashMap<string, string>>,
-) -> Result<()> {
+) raises Error {
     let pid = process.id()
     let tmpPath = format("{path}.tmp.{pid}")
-    let file = match OpenOptions.new().write(true).create(true).truncate(true).openBlocking(tmpPath.asStr()) {
-        Ok(f) => f
-        Err(e) => return Err(Error.fromIo(e))
-    }
+    let file = OpenOptions.new().write(true).create(true).truncate(true).openBlocking(tmpPath.asStr())?
     var buf = BufWriter.withCapacity(65536, file)
-    let res = serializeToWriterBlocking(&mut buf, tensors, metadata)
-    match res {
-        Err(e) => {
-            let _ = removeFileBlocking(tmpPath.asStr())
-            return Err(e)
-        }
-        Ok(_) => {}
-    }
-    if let Err(e) = buf.flushBlocking() {
+    try raises Error {
+        let _ = serializeToWriterBlocking(&mut buf, tensors, metadata)?
+        buf.flushBlocking()?
+        // Best-effort sync before rename.
+        let _ = buf.getRef().syncAllBlocking()
+        renameBlocking(tmpPath.asStr(), path)?
+    } except e {
         let _ = removeFileBlocking(tmpPath.asStr())
-        return Err(Error.fromIo(e))
+        raise e
     }
-    // Best-effort sync before rename.
-    let _ = buf.getRef().syncAllBlocking()
-    if let Err(e) = renameBlocking(tmpPath.asStr(), path) {
-        let _ = removeFileBlocking(tmpPath.asStr())
-        return Err(Error.fromIo(e))
-    }
-    Ok(())
-}
-
-internal func writeAllBlocking<W: BlockingWriter>(writer: &mut W, bytes: &[uint8]) -> Result<()> {
-    var off: uint = 0
-    while off < bytes.len() {
-        match writer.writeBlocking(&bytes[off..]) {
-            Ok(0) => return Err(Error.new(ErrorKind.Io, String.from("write returned 0 bytes")))
-            Ok(n) => { off += n }
-            Err(e) => return Err(Error.fromIo(e))
-        }
-    }
-    Ok(())
 }
 
 // --- Deterministic serialization plan + padded JSON header ---
@@ -143,7 +118,7 @@ struct SerializePlan {
 func buildSerializePlan<V: View>(
     tensors: &[(&string, &V)],
     metadata: Option<&HashMap<string, string>>,
-) -> Result<SerializePlan> {
+) raises Error -> SerializePlan {
     // Reject duplicate names and validate each tensor's byte length against dtype + shape.
     var seen: HashMap<string, bool> = HashMap.withCapacity(tensors.len())
     var order: Vec<(uint, uint, string)> = Vec.withCapacity(tensors.len()) // (bitSize, inputIndex, name)
@@ -151,28 +126,28 @@ func buildSerializePlan<V: View>(
     while i < tensors.len() {
         let name = tensors[i].0
         if name == "__metadata__" {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 String.from("tensor name `__metadata__` is reserved by the safetensors specification"),
-            ))
+            )
         }
         let ownedName = String.from(name)
         if seen.containsKey(&ownedName) {
-            return Err(Error.new(ErrorKind.DuplicateTensorName, format("duplicate tensor name `{name}`")))
+            raise Error.new(ErrorKind.DuplicateTensorName, format("duplicate tensor name `{name}`"))
         }
         seen.insert(ownedName.clone(), true)
         let v = tensors[i].1
         let expected = v.dtype().checkedByteLen(v.shape())?
         let actual = v.dataLen()
         if actual != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format(
                     "tensor `{name}` reports {actual} bytes, expected {expected} bytes for {} {:?}",
                     v.dtype().asStr(),
                     v.shape(),
                 ),
-            ))
+            )
         }
         order.push((v.dtype().bitSize(), i, ownedName))
         i += 1
@@ -188,10 +163,7 @@ func buildSerializePlan<V: View>(
         let (_, idx, name) = &order[i]
         let v = tensors[*idx].1
         let len = v.dataLen()
-        let end = match cursor.checkedAdd(len) {
-            Some(e) => e
-            None => return Err(Error.new(ErrorKind.ShapeOverflow, String.from("serialized tensor offset overflow")))
-        }
+        let Some(end) = cursor.checkedAdd(len) else { raise Error.new(ErrorKind.ShapeOverflow, String.from("serialized tensor offset overflow")) }
         var sh: Vec<uint> = Vec.withCapacity(v.shape().len())
         sh.extendFromSlice(v.shape())
         entries.push(PlannedEntry {
@@ -218,7 +190,7 @@ func buildSerializePlan<V: View>(
         None => None
     }
 
-    Ok(SerializePlan { metadata: sortedMeta, entries })
+    SerializePlan { metadata: sortedMeta, entries }
 }
 
 func sortOrder(items: &mut Vec<(uint, uint, string)>) {
@@ -294,14 +266,14 @@ struct SerStringPairs<a> {
 }
 
 implement<a> Serialize for SerStringPairs<a> {
-    func serialize<S: Serializer>(&self, serializer: S) -> StdResult<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var map = serializer.serializeMap(Some(self.pairs.len()))?
         var i: uint = 0
         while i < self.pairs.len() {
             map.serializeEntry(&self.pairs[i].0, &self.pairs[i].1)?
             i += 1
         }
-        map.end()
+        map.end()?
     }
 }
 
@@ -310,14 +282,14 @@ struct SerTensorEntry<a> {
 }
 
 implement<a> Serialize for SerTensorEntry<a> {
-    func serialize<S: Serializer>(&self, serializer: S) -> StdResult<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var st = serializer.serializeStruct("TensorInfo", 3)?
         st.serializeField("dtype", self.entry.dtype.asStr())?
         let shape64: Vec<uint64> = self.entry.shape.iter().map(func(d) { *d as uint64 }).collect()
         st.serializeField("shape", &shape64)?
         let offsets: [uint64; 2] = [self.entry.begin as uint64, self.entry.end as uint64]
         st.serializeField("data_offsets", &offsets)?
-        st.end()
+        st.end()?
     }
 }
 
@@ -326,7 +298,7 @@ struct SerHeader<a> {
 }
 
 implement<a> Serialize for SerHeader<a> {
-    func serialize<S: Serializer>(&self, serializer: S) -> StdResult<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         let extra: uint = if self.plan.metadata.isSome() { 1 } else { 0 }
         var map = serializer.serializeMap(Some(self.plan.entries.len() + extra))?
         if let Some(meta) = &self.plan.metadata {
@@ -340,15 +312,16 @@ implement<a> Serialize for SerHeader<a> {
             map.serializeEntry(&entry.name, &ste)?
             i += 1
         }
-        map.end()
+        map.end()?
     }
 }
 
-func encodePaddedHeader(plan: &SerializePlan) -> Result<Vec<uint8>> {
+func encodePaddedHeader(plan: &SerializePlan) raises Error -> Vec<uint8> {
     let ser = SerHeader { plan }
-    var headerBytes = match json.toVec(&ser) {
-        Ok(b) => b
-        Err(e) => return Err(Error.new(ErrorKind.InvalidHeaderJson, format("failed to encode header JSON: {e}")))
+    var headerBytes = try {
+        json.toVec(&ser)?
+    } except e {
+        raise Error.new(ErrorKind.InvalidHeaderJson, format("failed to encode header JSON: {e}"))
     }
     // Pad with trailing ASCII spaces (`0x20`) so `8 + headerLen` is 8-byte aligned.
     let rem = headerBytes.len() % 8
@@ -360,10 +333,10 @@ func encodePaddedHeader(plan: &SerializePlan) -> Result<Vec<uint8>> {
         }
     }
     if headerBytes.len() > MAX_HEADER_SIZE {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.HeaderTooLarge,
             format("encoded header size {} exceeds maximum {MAX_HEADER_SIZE} bytes", headerBytes.len()),
-        ))
+        )
     }
-    Ok(headerBytes)
+    headerBytes
 }

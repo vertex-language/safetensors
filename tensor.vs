@@ -24,10 +24,10 @@ public struct TensorView<a> {
 implement<a> TensorView<a> {
     /// Creates a validated `TensorView<a>`, verifying that `data.len()` matches
     /// `dtype.checkedByteLen(shape)`.
-    public func new(dtype: DType, shape: &[uint], data: &a [uint8]) -> Result<TensorView<a>> {
+    public func new(dtype: DType, shape: &[uint], data: &a [uint8]) raises Error -> TensorView<a> {
         let expected = dtype.checkedByteLen(shape)?
         if data.len() != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format(
                     "tensor byte length mismatch: expected {expected} bytes for {} {:?}, got {}",
@@ -35,11 +35,11 @@ implement<a> TensorView<a> {
                     shape,
                     data.len(),
                 ),
-            ))
+            )
         }
         var ownedShape: Vec<uint> = Vec.withCapacity(shape.len())
         ownedShape.extendFromSlice(shape)
-        Ok(TensorView { dtype, shape: ownedShape, data })
+        TensorView { dtype, shape: ownedShape, data }
     }
 
     internal func fromValidated(dtype: DType, shape: Vec<uint>, data: &a [uint8]) -> TensorView<a> {
@@ -55,18 +55,17 @@ implement<a> TensorView<a> {
         DType.checkedNelems(self.shape.asSlice()).unwrapOr(0)
     }
 
-    func expectDType(&self, expected: DType) -> Result<()> {
+    func expectDType(&self, expected: DType) raises Error {
         if self.dtype != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDType,
                 format("expected dtype {}, found {}", expected.asStr(), self.dtype.asStr()),
-            ))
+            )
         }
-        Ok(())
     }
 
     /// Decodes a `DType.Bool` tensor into `Vec<bool>`.
-    public func toVecBool(&self) -> Result<Vec<bool>> {
+    public func toVecBool(&self) raises Error -> Vec<bool> {
         self.expectDType(DType.Bool)?
         var out: Vec<bool> = Vec.withCapacity(self.data.len())
         var i: uint = 0
@@ -74,19 +73,19 @@ implement<a> TensorView<a> {
             out.push(self.data[i] != 0)
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Copies a `DType.U8` tensor into `Vec<uint8>`.
-    public func toVecU8(&self) -> Result<Vec<uint8>> {
+    public func toVecU8(&self) raises Error -> Vec<uint8> {
         self.expectDType(DType.U8)?
         var out: Vec<uint8> = Vec.withCapacity(self.data.len())
         out.extendFromSlice(self.data)
-        Ok(out)
+        out
     }
 
     /// Decodes a `DType.I8` tensor into `Vec<int8>`.
-    public func toVecI8(&self) -> Result<Vec<int8>> {
+    public func toVecI8(&self) raises Error -> Vec<int8> {
         self.expectDType(DType.I8)?
         var out: Vec<int8> = Vec.withCapacity(self.data.len())
         var i: uint = 0
@@ -94,11 +93,11 @@ implement<a> TensorView<a> {
             out.push(self.data[i] as int8)
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.I16` tensor into `Vec<int16>`.
-    public func toVecI16(&self) -> Result<Vec<int16>> {
+    public func toVecI16(&self) raises Error -> Vec<int16> {
         self.expectDType(DType.I16)?
         let n = self.data.len() / 2
         var out: Vec<int16> = Vec.withCapacity(n)
@@ -108,17 +107,17 @@ implement<a> TensorView<a> {
             out.push(int16.fromLeBytes([self.data[off], self.data[off + 1]]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian 16-bit tensor (`U16`, `F16`, or `BF16` raw bits)
     /// into `Vec<uint16>`.
-    public func toVecU16(&self) -> Result<Vec<uint16>> {
+    public func toVecU16(&self) raises Error -> Vec<uint16> {
         if self.dtype != DType.U16 && self.dtype != DType.F16 && self.dtype != DType.BF16 {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDType,
                 format("expected 16-bit dtype (U16, F16, or BF16), found {}", self.dtype.asStr()),
-            ))
+            )
         }
         let n = self.data.len() / 2
         var out: Vec<uint16> = Vec.withCapacity(n)
@@ -128,11 +127,11 @@ implement<a> TensorView<a> {
             out.push(uint16.fromLeBytes([self.data[off], self.data[off + 1]]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.I32` tensor into `Vec<int32>`.
-    public func toVecI32(&self) -> Result<Vec<int32>> {
+    public func toVecI32(&self) raises Error -> Vec<int32> {
         self.expectDType(DType.I32)?
         let n = self.data.len() / 4
         var out: Vec<int32> = Vec.withCapacity(n)
@@ -144,11 +143,11 @@ implement<a> TensorView<a> {
             ]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.U32` tensor into `Vec<uint32>`.
-    public func toVecU32(&self) -> Result<Vec<uint32>> {
+    public func toVecU32(&self) raises Error -> Vec<uint32> {
         self.expectDType(DType.U32)?
         let n = self.data.len() / 4
         var out: Vec<uint32> = Vec.withCapacity(n)
@@ -160,11 +159,11 @@ implement<a> TensorView<a> {
             ]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.I64` tensor into `Vec<int64>`.
-    public func toVecI64(&self) -> Result<Vec<int64>> {
+    public func toVecI64(&self) raises Error -> Vec<int64> {
         self.expectDType(DType.I64)?
         let n = self.data.len() / 8
         var out: Vec<int64> = Vec.withCapacity(n)
@@ -177,11 +176,11 @@ implement<a> TensorView<a> {
             ]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.U64` tensor into `Vec<uint64>`.
-    public func toVecU64(&self) -> Result<Vec<uint64>> {
+    public func toVecU64(&self) raises Error -> Vec<uint64> {
         self.expectDType(DType.U64)?
         let n = self.data.len() / 8
         var out: Vec<uint64> = Vec.withCapacity(n)
@@ -194,11 +193,11 @@ implement<a> TensorView<a> {
             ]))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.F32` tensor into `Vec<float32>`.
-    public func toVecF32(&self) -> Result<Vec<float32>> {
+    public func toVecF32(&self) raises Error -> Vec<float32> {
         self.expectDType(DType.F32)?
         let n = self.data.len() / 4
         var out: Vec<float32> = Vec.withCapacity(n)
@@ -211,11 +210,11 @@ implement<a> TensorView<a> {
             out.push(float32.fromBits(bits))
             i += 1
         }
-        Ok(out)
+        out
     }
 
     /// Decodes a little-endian `DType.F64` tensor into `Vec<float64>`.
-    public func toVecF64(&self) -> Result<Vec<float64>> {
+    public func toVecF64(&self) raises Error -> Vec<float64> {
         self.expectDType(DType.F64)?
         let n = self.data.len() / 8
         var out: Vec<float64> = Vec.withCapacity(n)
@@ -229,7 +228,7 @@ implement<a> TensorView<a> {
             out.push(float64.fromBits(bits))
             i += 1
         }
-        Ok(out)
+        out
     }
 }
 
@@ -252,10 +251,10 @@ public struct OwnedTensor {
 implement OwnedTensor {
     /// Creates a validated `OwnedTensor`, verifying `data.len()` matches
     /// `dtype.checkedByteLen(&shape)`.
-    public func new(dtype: DType, shape: Vec<uint>, data: Vec<uint8>) -> Result<OwnedTensor> {
+    public func new(dtype: DType, shape: Vec<uint>, data: Vec<uint8>) raises Error -> OwnedTensor {
         let expected = dtype.checkedByteLen(shape.asSlice())?
         if data.len() != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.TensorInvalidInfo,
                 format(
                     "tensor byte length mismatch: expected {expected} bytes for {} {:?}, got {}",
@@ -263,9 +262,9 @@ implement OwnedTensor {
                     shape.asSlice(),
                     data.len(),
                 ),
-            ))
+            )
         }
-        Ok(OwnedTensor { dtype, shape, data })
+        OwnedTensor { dtype, shape, data }
     }
 
     internal func fromValidated(dtype: DType, shape: Vec<uint>, data: Vec<uint8>) -> OwnedTensor {

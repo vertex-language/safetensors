@@ -2,7 +2,7 @@
 package safetensors
 
 import { Error as CoreError } from "error"
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 import "io"
 import { Result as StdResult } from "result"
 
@@ -51,15 +51,19 @@ implement Error {
     public func message(&self) -> &string { self.message.asStr() }
 }
 
+implement From<io.Error> for Error {
+    func from(err: io.Error) -> Error { Error.fromIo(err) }
+}
+
 implement Display for Error {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.message.asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.message.asStr())?
     }
 }
 
 implement Debug for Error {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        write(f, "safetensors.Error {{ kind: {:?}, message: {:?} }}", self.kind, self.message.asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        write(f, "safetensors.Error {{ kind: {:?}, message: {:?} }}", self.kind, self.message.asStr())?
     }
 }
 
